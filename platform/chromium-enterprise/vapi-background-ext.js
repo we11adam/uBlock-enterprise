@@ -57,10 +57,11 @@ vAPI.Net = class extends vAPI.Net {
     constructor() {
         super();
         this.pendingRequests = [];
-        this.gate = undefined;
+        this.started = false;
+        this.ready = false;
     }
 
-    suspendOneRequest(details) {
+    holdRequest(details) {
         const pending = {
             details: Object.assign({}, details),
             resolve: undefined,
@@ -81,63 +82,59 @@ vAPI.Net = class extends vAPI.Net {
         return promise;
     }
 
-    unsuspendAllRequests(discard = false) {
-        // The engine-ready hooks (i.e. restoring session state) must complete
-        // before the held requests are filtered.
-        if ( discard !== true && this.gate instanceof Promise ) {
-            this.gate.then(( ) => {
-                if ( this.suspendDepth !== 0 ) { return; }
-                this.unsuspendAllRequests(false);
-            });
-            return;
-        }
+    releaseRequests() {
         const pendingRequests = this.pendingRequests;
         this.pendingRequests = [];
         for ( const entry of pendingRequests ) {
             self.clearTimeout(entry.timer);
-            let response;
-            if ( discard !== true ) {
-                try {
-                    response = this.onBeforeSuspendableRequest(entry.details);
-                } catch (reason) {
-                    console.error(reason);
-                }
+            const { details, resolve } = entry;
+            try {
+                resolve(super.onBeforeRequest(details));
+            } catch (reason) {
+                self.uBOmv3.stats.heldRequestsFailOpen += 1;
+                console.error(reason);
+                resolve();
             }
-            entry.resolve(response);
         }
     }
 
     // Called once, when the filtering engine is ready
-    setSuspendableListener(listener) {
-        super.setSuspendableListener(listener);
-        if ( this.gate !== undefined ) { return; }
+    setBeforeRequestListener(listener, options) {
+        super.setBeforeRequestListener(listener, options);
+        if ( this.started ) { return; }
+        this.started = true;
         const hooks = vAPI.engineReadyHooks.map(fn => {
             try { return fn(); }
             catch (reason) { console.error(reason); }
         });
-        this.gate = Promise.race([
+        let timeout;
+        Promise.race([
             Promise.allSettled(hooks),
             new Promise(resolve => {
-                self.setTimeout(resolve, ENGINE_READY_HOOKS_TIMEOUT_MS);
+                timeout = self.setTimeout(resolve, ENGINE_READY_HOOKS_TIMEOUT_MS);
             }),
         ]).then(( ) => {
-            this.gate = null;
+            self.clearTimeout(timeout);
+            this.ready = true;
             self.uBOmv3.markReady();
+            this.releaseRequests();
         });
     }
 
-    onBeforeSuspendableRequest(details) {
-        // Requests arriving while the engine-ready hooks run are held too
-        if ( this.gate instanceof Promise && details.tabId >= 0 ) {
-            return this.suspendOneRequest(details);
+    onBeforeRequest(details) {
+        if ( this.ready === false && details.tabId >= 0 ) {
+            return this.holdRequest(details);
         }
-        return super.onBeforeSuspendableRequest(details);
+        return super.onBeforeRequest(details);
     }
 
     static canSuspend() {
         return true;
     }
 };
+
+vAPI.net = new vAPI.Net();
+vAPI.net.start();
 
 /******************************************************************************/
 
@@ -149,28 +146,11 @@ vAPI.Net = class extends vAPI.Net {
 
 {
     const messaging = vAPI.messaging;
-    // Ports of the workers hosted by the offscreen document are not for uBO's
-    // messaging (see sw-env.js)
-    const onPortConnect = messaging.onPortConnect;
-    messaging.onPortConnect = function(port) {
-        if ( self.uBOmv3.isWorkerPort(port) ) { return; }
-        return onPortConnect.call(this, port);
+    const onDispatch = messaging.onDispatch;
+    messaging.onDispatch = async function(request, sender) {
+        await self.uBOmv3.whenReady();
+        return onDispatch.call(this, request, sender);
     };
-    const onPortMessage = messaging.onPortMessage;
-    const deferred = [];
-    messaging.onPortMessage = function(request, port) {
-        if ( self.uBOmv3.ready ) {
-            return onPortMessage.call(this, request, port);
-        }
-        deferred.push({ request, port });
-    };
-    self.uBOmv3.whenReady().then(( ) => {
-        for ( const { request, port } of deferred ) {
-            if ( messaging.ports.has(port.name) === false ) { continue; }
-            onPortMessage.call(messaging, request, port);
-        }
-        deferred.length = 0;
-    });
 }
 
 /******************************************************************************/

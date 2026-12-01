@@ -35,6 +35,8 @@ import './tab.js';
 import './ublock.js';
 import './utils.js';
 
+import * as frameManager from './vapi-contexts.js';
+
 import {
     permanentFirewall,
     permanentSwitches,
@@ -63,6 +65,8 @@ let thisVersionInt = 0;
 
 /******************************************************************************/
 
+vAPI.tabs = new vAPI.Tabs();
+
 vAPI.app.onShutdown = ( ) => {
     staticFilteringReverseLookup.shutdown();
     io.updateStop();
@@ -82,28 +86,6 @@ vAPI.alarms.onAlarm.addListener(alarm => {
 
 /******************************************************************************/
 
-// This is called only once, when everything has been loaded in memory after
-// the extension was launched. It can be used to inject content scripts
-// in already opened web pages, to remove whatever nuisance could make it to
-// the web pages before uBlock was ready.
-//
-// https://bugzilla.mozilla.org/show_bug.cgi?id=1652925#c19
-//   Mind discarded tabs.
-
-const initializeTabs = async ( ) => {
-    const tabs = await vAPI.tabs.query({ url: '<all_urls>' });
-    for ( const tab of tabs  ) {
-        if ( tab.discarded === true ) { continue; }
-        if ( tab.status === 'unloaded' ) { continue; }
-        const { id, url } = tab;
-        µb.tabContextManager.commit(id, url);
-        µb.bindTabToPageStore(id, 'tabCommitted', tab);
-    }
-    await scriptletFilteringEngine.start();
-};
-
-/******************************************************************************/
-
 // To bring older versions up to date
 //
 // https://www.reddit.com/r/uBlockOrigin/comments/s7c9go/
@@ -118,13 +100,6 @@ const onVersionReady = async lastVersion => {
         version: vAPI.app.version,
         versionUpdateTime: Date.now(),
     });
-
-    // Special case: first installation
-    if ( lastVersionInt === 0 ) {
-        vAPI.net.unsuspend({ all: true, discard: true });
-        return;
-    }
-
     // Since built-in resources may have changed since last version, we
     // force a reload of all resources.
     redirectEngine.invalidateResourcesSelfie(io);
@@ -164,7 +139,7 @@ const onUserSettingsReady = fetched => {
         vAPI.Net.canSuspend() &&
         fetched.suspendUntilListsAreLoaded === false
     ) {
-        vAPI.net.unsuspend({ all: true, discard: true });
+        vAPI.net.unsuspend({ discard: true, clear: false });
         ubolog(`Unsuspend network activity listener at ${tnow} ms`);
         µb.supportStats.unsuspendAfter = `${tnow} ms`;
     } else if (
@@ -404,17 +379,24 @@ const createDefaultProps = ( ) => {
         }
     }
 
-    // Final initialization steps after all needed assets are in memory.
+    await scriptletFilteringEngine.start();
 
     // https://github.com/uBlockOrigin/uBlock-issues/issues/974
     //   This can be used to defer filtering decision-making.
     µb.readyToFilter = true;
 
-    // Initialize internal state with maybe already existing tabs.
-    await initializeTabs();
+    await frameManager.start();
 
     // Start network observers.
-    webRequest.start();
+    const suspended = µb.userSettings.suspendUntilListsAreLoaded;
+    if ( suspended !== true ) {
+        for ( const [ tabId, pageStore ] of µb.pageStores ) {
+            if ( pageStore.isTrusted() ) { continue; }
+            if ( vAPI.net.hasUnprocessedRequest(tabId) === false ) { continue; }
+            pageStore.hasUnprocessedRequest = true;
+        }
+    }
+    webRequest.start({ discard: suspended !== true });
 
     // Force an update of the context menu according to the currently
     // active tab.

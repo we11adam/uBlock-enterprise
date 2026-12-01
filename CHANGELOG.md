@@ -1,3 +1,46 @@
+- [[scriptlets] Fix packaging unused functions in generated content scripts](https://github.com/gorhill/uBlock/commit/3ca43cae85)
+- [[diff updater] Terminate if worker is not responding](https://github.com/gorhill/uBlock/commit/a9f52eed1f)
+- [Refactor network-related code](https://github.com/gorhill/uBlock/commit/045b643dd0)
+- [[shims] Add `fundingchoices-reject.js` and `transcend-reject.js` resources](https://github.com/gorhill/uBlock/commit/32a67660da) by @ryanbr
+- [[chromium] Raise minimum supported version to 118](https://github.com/gorhill/uBlock/commit/161b187dc3)
+- [Refactor messaging-related code](https://github.com/gorhill/uBlock/commit/88c8238bb6)
+- [[picker] Improve pairing logic and ensure dependencies are present](https://github.com/gorhill/uBlock/commit/1d70d4a1c6)
+- [Remove per-tab network request journaling](https://github.com/gorhill/uBlock/commit/080ecbd3d6)
+- [Refactor contexts (tabs/frames) management](https://github.com/gorhill/uBlock/commit/0b5d131ea7)
+- [[picker] Improve reliability of element picker launch](https://github.com/gorhill/uBlock/commit/73b2bb6e29)
+- [[firefox] Set minimum version of Firefox to 128.0](https://github.com/gorhill/uBlock/commit/7abf6543c0)
+
+----------
+
+# 1.77.4
+
+- [[picker] Fix element picker for older browser versions](https://github.com/gorhill/uBlock/commit/640660d5a4)
+
+----------
+
+# 1.77.2
+
+- [[regression] Restore behavior of injecting content scripts at launch](https://github.com/gorhill/uBlock/commit/d793535453)
+- [[regression] Use JSON.stringify() to eliminate undefined values](https://github.com/gorhill/uBlock/commit/75a94edb58)
+- [[shim] Fix recursion in optimizely.js url-change wrapper](https://github.com/gorhill/uBlock/commit/72421a192f) by @ryanbr
+
+----------
+
+# 1.77.0
+
+- [[security] Disallow non-HTTP URLs in click2load resource](https://github.com/gorhill/uBlock/commit/5934db2a04)
+- [Fix text color of code in `prevent-clipboard-write` scriptlet](https://github.com/gorhill/uBlock/commit/e1aa62030d)
+- [[regression] Fix broken DOM inspector](https://github.com/gorhill/uBlock/commit/3028a92bdb)
+- [Use `structuredClone(...)` instead of `JSON.parse(JSON.stringify(...))`](https://github.com/gorhill/uBlock/commit/2e7c2d4e52)
+- [[shim] Add optimizely.js redirect resource](https://github.com/gorhill/uBlock/commit/e68e05cde0) by @ryanbr
+
+----------
+
+# 1.76.6
+
+- [[scriptlets] Add (back) support for path-based targets](https://github.com/gorhill/uBlock/commit/a23b117141)
+- [[picker] Fix unpleasant flickering of mouse cursor in picking mode](https://github.com/gorhill/uBlock/commit/765c51daa1)
+- [[security] Use shadow DOM when programmatically injecting scriptlets](https://github.com/gorhill/uBlock/commit/e743ee760f)
 - [[security] Conceal DOM of overlay-based tools inside a shadow DOM](https://github.com/gorhill/uBlock/commit/1765528bec)
 
 ----------

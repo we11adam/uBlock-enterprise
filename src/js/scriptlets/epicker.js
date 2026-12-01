@@ -1275,6 +1275,7 @@ const pickerCSS = `
     visibility: visible !important;
 }
 [${pickerUniqueId}][clicked] {
+    cursor: crosshair !important;
     pointer-events: none !important;
 }
 `;
@@ -1287,7 +1288,8 @@ let pickerFramePort = null;
 
 const bootstrap = async ( ) => {
     const pickerPairing = await vAPI.messaging.send('elementPicker', {
-        what: 'elementPickerPairing'
+        what: 'elementPickerPairing',
+        contentScript: true,
     });
     if ( Boolean(pickerPairing?.password) === false ) { return; }
     pickerBootArgs = await vAPI.messaging.send('elementPicker', {
@@ -1301,23 +1303,24 @@ const bootstrap = async ( ) => {
         lastNetFilterHostname = eprom.lastNetFilterHostname || '';
         lastNetFilterUnion = eprom.lastNetFilterUnion || '';
     }
-    const url = new URL(pickerBootArgs.pickerURL);
+    const url = new URL(pickerBootArgs.url);
     if ( pickerBootArgs.zap ) {
         url.searchParams.set('zap', '1');
     }
     return new Promise(resolve => {
         pickerContainer = document.createElement('div');
+        document.documentElement.append(pickerContainer);
         const shadowRoot = pickerContainer.attachShadow({
             mode: 'closed',
             delegatesFocus: true,
         });
         const iframe = document.createElement('iframe');
         iframe.setAttribute(pickerUniqueId, '');
-        shadowRoot.append(iframe);
         const onMessage = msg => {
             browser.runtime.onMessage.removeListener(onMessage);
-            if ( msg.what !== 'elementPickerPairing' ) { return; }
-            if ( msg.password !== pickerPairing.password ) { return; }
+            if ( msg?.what !== 'elementPickerPairing' || msg?.succeed !== true ) {
+                return resolve();
+            }
             iframe.setAttribute('loaded', '');
             const channel = new MessageChannel();
             pickerFramePort = channel.port1;
@@ -1329,13 +1332,13 @@ const bootstrap = async ( ) => {
             };
             iframe.contentWindow.postMessage(
                 { what: 'epickerStart', password: pickerPairing.password },
-                url.href,
+                url.origin,
                 [ channel.port2 ]
             );
             resolve(iframe);
         };
         browser.runtime.onMessage.addListener(onMessage);
-        document.documentElement.append(pickerContainer);
+        shadowRoot.append(iframe);
         iframe.contentWindow.location = url.href;
     });
 };

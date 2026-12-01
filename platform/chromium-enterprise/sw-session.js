@@ -35,6 +35,7 @@
 // - Frames of already opened tabs, which are needed to filter requests from
 //   embedded frames according to their context.
 
+import * as frameManager from './vapi-contexts.js';
 import {
     sessionFirewall,
     sessionSwitches,
@@ -42,7 +43,6 @@ import {
 } from './filtering-engines.js';
 import { reset as resetScripting } from './vapi-scripting.js';
 import webext from './webext.js';
-import µb from './background.js';
 
 /******************************************************************************/
 
@@ -112,19 +112,21 @@ vAPI.engineReadyHooks.push(async ( ) => {
 
 /******************************************************************************/
 
-// Restore the frame hierarchy of opened tabs: page stores are created anew
-// from tabs.query() at launch, with only the top frame known. Held requests
-// from embedded frames are filtered once this completes.
+// Restore frames in tabs that were already open when the worker started.
+// Held requests from embedded frames are filtered once this completes.
 vAPI.engineReadyHooks.push(( ) => {
     const promises = [];
-    for ( const [ tabId, pageStore ] of µb.pageStores ) {
+    for ( const [ tabId, { frameDict } ] of frameManager.tabDict ) {
         if ( tabId <= 0 ) { continue; }
+        const topFrame = frameDict.get(0);
         promises.push(
             webext.webNavigation.getAllFrames({ tabId }).then(frames => {
                 if ( Array.isArray(frames) === false ) { return; }
+                const currentFrames = frameManager.tabDict.get(tabId)?.frameDict;
+                if ( currentFrames !== frameDict || frameDict.get(0) !== topFrame ) { return; }
                 for ( const { frameId, parentFrameId, url } of frames ) {
-                    if ( frameId === 0 ) { continue; }
-                    pageStore.setFrameURL({ frameId, parentFrameId, url });
+                    if ( frameId === 0 || frameDict.has(frameId) ) { continue; }
+                    frameManager.addFrame({ tabId, frameId, parentFrameId, url });
                 }
             }).catch(( ) => { })
         );

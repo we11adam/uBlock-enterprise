@@ -24,6 +24,7 @@
 /******************************************************************************/
 
 import * as fc from  './filtering-context.js';
+import * as frameManager from './vapi-contexts.js';
 import * as sfp from './static-filtering-parser.js';
 import {
     sessionFirewall,
@@ -73,12 +74,14 @@ function onBeforeRequest(details) {
     // Lookup the page store associated with this tab id.
     let pageStore = µb.pageStoreFromTabId(tabId);
     if ( pageStore === null ) {
-        const tabContext = µb.tabContextManager.mustLookup(tabId);
-        if ( tabContext.tabId < 0 ) {
+        const url = frameManager.getTopURL(tabId);
+        if ( Boolean(url) === false ) {
             return onBeforeBehindTheSceneRequest(fctxt);
         }
-        vAPI.tabs.onNavigation({ tabId, frameId: 0, url: tabContext.rawURL });
-        pageStore = µb.pageStoreFromTabId(tabId);
+        pageStore = µb.bindTabToPageStore(tabId, 'beforeRequest');
+        if ( pageStore === null ) {
+            return onBeforeBehindTheSceneRequest(fctxt);
+        }
     }
 
     const result = pageStore.filterRequest(fctxt);
@@ -108,13 +111,13 @@ function onBeforeRequest(details) {
         details.parentFrameId !== -1 &&
         details.aliasURL === undefined
     ) {
-        pageStore.setFrameURL(details);
+        frameManager.addFrame(details);
     }
 
     if ( result === 2 ) {
         return { cancel: false };
     }
-};
+}
 
 /******************************************************************************/
 
@@ -171,8 +174,7 @@ function onBeforeRootFrameRequest(fctxt) {
     }
 
     const pageStore = µb.bindTabToPageStore(fctxt.tabId, 'beforeRequest');
-    if ( pageStore !== null ) {
-        pageStore.journalAddRootFrame('uncommitted', requestURL);
+    if ( pageStore ) {
         pageStore.journalAddRequest(fctxt, result);
     }
 
@@ -182,7 +184,7 @@ function onBeforeRootFrameRequest(fctxt) {
 
     // https://github.com/uBlockOrigin/uBlock-issues/issues/760
     //   Redirect non-blocked request?
-    if ( trusted === false && pageStore !== null ) {
+    if ( trusted === false && pageStore ) {
         if ( result !== 1 ) {
             pageStore.redirectNonBlockedRequest(fctxt);
         } else {
@@ -213,7 +215,9 @@ function onBeforeRootFrameRequest(fctxt) {
     let reason = logData.reason;
 
     // Find out the URL navigated to should the document not be strict-blocked
-    pageStore.skipMainDocument(fctxt, false);
+    if ( pageStore ) {
+        pageStore.skipMainDocument(fctxt, false);
+    }
 
     if ( reason === undefined && Array.isArray(fctxt.filter) ) {
         const filter = fctxt.filter.find(a => a.reason !== undefined);
@@ -380,10 +384,10 @@ function onBeforeBehindTheSceneRequest(fctxt) {
     //   Not especially elegant but for now this accomplishes the purpose of
     //   not dealing with network requests fired from a synthetic scope,
     //   that is unless advanced user mode is enabled.
-
+    const tabOrigin = fctxt.getTabOrigin();
     if (
-        fctxt.tabOrigin.endsWith('-scheme') === false &&
-        isNetworkURI(fctxt.tabOrigin) ||
+        tabOrigin.endsWith('-scheme') === false &&
+        isNetworkURI(tabOrigin) ||
         µb.userSettings.advancedUserEnabled ||
         fctxt.itype === fctxt.CSP_REPORT
     ) {
@@ -1155,7 +1159,7 @@ function injectPP(fctxt, pageStore, responseHeaders) {
 
     if ( permissions.length === 0 ) { return; }
 
-    µb.updateToolbarIcon(fctxt.tabId, 0x02);
+    µb.updateToolbarIcon(fctxt.tabId, 0b0010);
 
     responseHeaders.push({
         name: 'permissions-policy',
@@ -1339,32 +1343,18 @@ const requestHeadersManager = {
 const webRequest = {
     onBeforeRequest,
 
-    start: (( ) => {
-        vAPI.net = new vAPI.Net();
-        if ( vAPI.Net.canSuspend() ) {
-            vAPI.net.suspend();
-        }
+    start(details = {}) {
+        vAPI.net.setBeforeRequestListener(onBeforeRequest, {
+            discard: details.discard,
+        });
+        vAPI.net.addListener('onHeadersReceived', onHeadersReceived, {
+            urls: [ 'http://*/*', 'https://*/*' ]
+        }, [ 'blocking', 'responseHeaders' ]);
+        onResponseStarted.start();
+        requestHeadersManager.start();
+    },
 
-        return ( ) => {
-            vAPI.net.setSuspendableListener(onBeforeRequest);
-            vAPI.net.addListener('onHeadersReceived', onHeadersReceived, {
-                urls: [ 'http://*/*', 'https://*/*' ]
-            }, [ 'blocking', 'responseHeaders' ]);
-            onResponseStarted.start();
-            requestHeadersManager.start();
-            vAPI.defer.once({ sec: µb.hiddenSettings.toolbarWarningTimeout }).then(( ) => {
-                if ( vAPI.net.hasUnprocessedRequest() === false ) { return; }
-                vAPI.net.removeUnprocessedRequest();
-                return vAPI.tabs.getCurrent();
-            }).then(tab => {
-                if ( tab instanceof Object === false ) { return; }
-                µb.updateToolbarIcon(tab.id, 0b0110);
-            });
-            vAPI.net.unsuspend({ all: true });
-        };
-    })(),
-
-    strictBlockBypass: hostname => {
+    strictBlockBypass(hostname) {
         strictBlockBypasser.bypass(hostname);
     },
 };

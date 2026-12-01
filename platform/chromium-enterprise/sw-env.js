@@ -53,7 +53,14 @@ self.vAPI = { uBO: true };
 
 /******************************************************************************/
 
-// requestIdleCallback is not available in service workers.
+// Window scheduling APIs used by the background page are absent in workers.
+
+if ( typeof self.requestAnimationFrame !== 'function' ) {
+    self.requestAnimationFrame = callback => {
+        return self.setTimeout(( ) => callback(performance.now()), 16);
+    };
+    self.cancelAnimationFrame = timer => { self.clearTimeout(timer); };
+}
 
 if ( typeof self.requestIdleCallback !== 'function' ) {
     self.requestIdleCallback = (callback, options = {}) => {
@@ -615,6 +622,18 @@ for ( const ns of NAMESPACES ) {
     new Bridge('webRequest.onErrorOccurred', wr.onErrorOccurred, [
         { urls: httpURLs },
     ], false);
+    // vapi-contexts.js attaches its handlers after querying existing tabs.
+    for ( const [ namespace, names ] of [
+        [ 'webNavigation', [ 'onCreatedNavigationTarget', 'onBeforeNavigate', 'onCommitted' ] ],
+        [ 'tabs', [ 'onActivated', 'onCreated', 'onUpdated', 'onRemoved' ] ],
+        [ 'windows', [ 'onFocusChanged' ] ],
+    ] ) {
+        for ( const name of names ) {
+            const event = chrome[namespace]?.[name];
+            if ( event === undefined ) { continue; }
+            new Bridge(`${namespace}.${name}`, event, [], false);
+        }
+    }
     new Bridge('contextMenus.onClicked', chrome.contextMenus.onClicked, [], false);
     new Bridge('runtime.onUpdateAvailable', chrome.runtime.onUpdateAvailable, [], false);
 }
@@ -632,7 +651,6 @@ self.setTimeout(( ) => {
 }, 60000);
 
 self.uBOmv3 = {
-    isWorkerPort,
     lateRegistrations: state.lateRegistrations,
     stats: state.stats,
     get ready() {

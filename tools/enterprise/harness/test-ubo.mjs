@@ -463,10 +463,8 @@ phase('dashboard-offscreen', async ( ) => {
     let r = await lookup();
     check('filter reverse lookup (Worker in offscreen document)',
         JSON.stringify(r).includes('user-filters'), JSON.stringify(r).slice(0, 200));
-    // A port opened while the offscreen document exists must still be
-    // disconnected when the worker stops, so that the next message through
-    // the page's messaging wakes up the worker.
-    await dash.evaluate(`vAPI.messaging.destroyPort(), vAPI.messaging.send('default', { what: 'getWhitelist' })`);
+    // A dashboard message must still wake the worker and reconnect to the
+    // offscreen document after the service worker stops.
     await cdp.stopExtensionWorker(EXT_ID);
     await sleep(Number(process.env.LOOKUP_DELAY ?? 1000));
     r = await lookup().catch(e => e.message);
