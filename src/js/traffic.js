@@ -26,6 +26,7 @@
 import * as fc from  './filtering-context.js';
 import * as frameManager from './vapi-contexts.js';
 import * as sfp from './static-filtering-parser.js';
+import { decomposeHostname, hostnameFromURI, isNetworkURI } from './uri-utils.js';
 import {
     sessionFirewall,
     sessionSwitches,
@@ -33,16 +34,15 @@ import {
 } from './filtering-engines.js';
 import htmlFilteringEngine from './html-filtering.js';
 import httpheaderFilteringEngine from './httpheader-filtering.js';
-import { isNetworkURI } from './uri-utils.js';
 import logger from './logger.js';
-import staticNetFilteringEngine from './static-net-filtering.js';
+import { onBroadcast } from './broadcast.js';
 import textEncode from './text-encode.js';
 import µb from './background.js';
 
 /******************************************************************************/
 
 // For platform-specific behavior.
-const isGecko = vAPI.webextFlavor.isGecko;
+const isGecko = vAPI.isGecko;
 
 /******************************************************************************/
 
@@ -272,7 +272,7 @@ function onBeforeRootFrameRequest(fctxt) {
 // --------+--------+--------+--------+--------+--------+
 
 function shouldStrictBlock(fctxt, loggerEnabled) {
-    const snfe = staticNetFilteringEngine;
+    const snfe = µb.staticNetFilteringEngine;
 
     // Explicit filtering: `document` option
     const rs = snfe.matchRequest(fctxt, 0b0011);
@@ -544,7 +544,7 @@ function onHeadersReceived(details) {
         const jobs = [];
         // `replace=` filter option
         const replaceDirectives =
-            staticNetFilteringEngine.matchAndFetchModifiers(fctxt, 'replace');
+            µb.staticNetFilteringEngine.matchAndFetchModifiers(fctxt, 'replace');
         if ( replaceDirectives ) {
             jobs.push({
                 fn: textResponseFilterer,
@@ -1063,7 +1063,7 @@ function injectCSP(fctxt, pageStore, responseHeaders) {
 
     fctxt.type = requestType;
     const staticDirectives =
-        staticNetFilteringEngine.matchAndFetchModifiers(fctxt, 'csp');
+        µb.staticNetFilteringEngine.matchAndFetchModifiers(fctxt, 'csp');
     if ( staticDirectives !== undefined ) {
         for ( const directive of staticDirectives ) {
             if ( directive.result !== 1 ) { continue; }
@@ -1143,7 +1143,7 @@ function injectCSP(fctxt, pageStore, responseHeaders) {
 
 function injectPP(fctxt, pageStore, responseHeaders) {
     const permissions = [];
-    const directives = staticNetFilteringEngine.matchAndFetchModifiers(fctxt, 'permissions');
+    const directives = µb.staticNetFilteringEngine.matchAndFetchModifiers(fctxt, 'permissions');
     if ( directives !== undefined ) {
         for ( const directive of directives ) {
             if ( directive.result !== 1 ) { continue; }
@@ -1300,33 +1300,69 @@ onResponseStarted.start = function() {
 
 /******************************************************************************/
 
+const useRequestHeaderBridges = self.uBOmv3 !== undefined;
+const requestHeaderHostnameParts = [];
+
 const requestHeadersManager = {
     requests: new Map(),
+    listenedURLs: '',
     start() {
+        this.update();
+        onBroadcast(msg => {
+            if ( msg.what !== 'filteringBehaviorChanged' ) { return; }
+            this.update();
+        });
+    },
+    // https://github.com/uBlockOrigin/uBlock-issues/issues/4244
+    //   Collect request headers only for hostnames targeted by
+    //   `requestheader=` filters.
+    update() {
+        const { requestHeaderHostnames } = µb.staticNetFilteringEngine;
+        const hostnames = Array.from(requestHeaderHostnames).sort();
+        let urls = [];
+        if ( hostnames.length !== 0 ) {
+            // MV3 workers attach to listeners registered before startup awaits.
+            urls = useRequestHeaderBridges || hostnames.includes('*')
+                ? [ 'http://*/*', 'https://*/*' ]
+                : hostnames.flatMap(hn => [ `http://*.${hn}/*`, `https://*.${hn}/*` ]);
+        }
+        const listenedURLs = urls.join(' ');
+        if ( listenedURLs === this.listenedURLs ) { return; }
+        this.stop();
+        this.listenedURLs = listenedURLs;
+        if ( urls.length === 0 ) { return; }
         const extraInfoSpec = [ 'requestHeaders' ];
         if ( isGecko !== true ) {
             extraInfoSpec.push('extraHeaders');
         }
-        browser.webRequest.onSendHeaders.addListener(details => {
-            this.requests.set(details.requestId, details.requestHeaders);
-        }, {
-            urls: [ 'http://*/*', 'https://*/*' ]
+        browser.webRequest.onSendHeaders.addListener(this.onSendHeaders, {
+            urls
         }, extraInfoSpec);
-        browser.webRequest.onBeforeRedirect.addListener(details => {
-            this.requests.delete(details.requestId);
-        }, {
-            urls: [ 'http://*/*', 'https://*/*' ]
-        });
-        browser.webRequest.onCompleted.addListener(details => {
-            this.requests.delete(details.requestId);
-        }, {
-            urls: [ 'http://*/*', 'https://*/*' ]
-        });
-        browser.webRequest.onErrorOccurred.addListener(details => {
-            this.requests.delete(details.requestId);
-        }, {
-            urls: [ 'http://*/*', 'https://*/*' ]
-        });
+        browser.webRequest.onBeforeRedirect.addListener(this.onDone, { urls });
+        browser.webRequest.onCompleted.addListener(this.onDone, { urls });
+        browser.webRequest.onErrorOccurred.addListener(this.onDone, { urls });
+    },
+    stop() {
+        browser.webRequest.onSendHeaders.removeListener(this.onSendHeaders);
+        browser.webRequest.onBeforeRedirect.removeListener(this.onDone);
+        browser.webRequest.onCompleted.removeListener(this.onDone);
+        browser.webRequest.onErrorOccurred.removeListener(this.onDone);
+        this.requests.clear();
+    },
+    onSendHeaders(details) {
+        if ( useRequestHeaderBridges ) {
+            const { requestHeaderHostnames } = µb.staticNetFilteringEngine;
+            const hostnames = decomposeHostname(
+                hostnameFromURI(details.url),
+                requestHeaderHostnameParts
+            );
+            if ( hostnames.some(hn => requestHeaderHostnames.has(hn)) === false ) { return; }
+        }
+        const { requests } = requestHeadersManager;
+        requests.set(details.requestId, details.requestHeaders);
+    },
+    onDone(details) {
+        requestHeadersManager.requests.delete(details.requestId);
     },
     lookup(details) {
         return this.requests.get(details.requestId) || [];

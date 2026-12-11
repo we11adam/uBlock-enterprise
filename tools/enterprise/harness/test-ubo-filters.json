@@ -13,5 +13,6 @@
   "||site-a.test/probe/strict^$document",
   "||site-b.test/csp-inject.html$csp=script-src 'none'",
   "site-b.test##.frame-ad",
-  "||cdn.test/probe/frame-only$domain=site-b.test"
+  "||cdn.test/probe/frame-only$domain=site-b.test",
+  "||cdn.test/probe/request-header$xmlhttprequest,requestheader=user-agent"
 ]

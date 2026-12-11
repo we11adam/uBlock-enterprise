@@ -54,7 +54,6 @@ import punycode from '../lib/punycode.js';
 import { redirectEngine } from './redirect-engine.js';
 import scriptletFilteringEngine from './scriptlet-filtering.js';
 import { staticFilteringReverseLookup } from './reverselookup.js';
-import staticNetFilteringEngine from './static-net-filtering.js';
 import webRequest from './traffic.js';
 import µb from './background.js';
 
@@ -1073,7 +1072,7 @@ async function getLists() {
         current: µb.availableFilterLists,
         ignoreGenericCosmeticFilters: µb.userSettings.ignoreGenericCosmeticFilters,
         isUpdating: io.isUpdating(),
-        netFilterCount: staticNetFilteringEngine.getFilterCount(),
+        netFilterCount: µb.staticNetFilteringEngine.getFilterCount(),
         parseCosmeticFilters: µb.userSettings.parseAllABPHideFilters,
         suspendUntilListsAreLoaded: µb.userSettings.suspendUntilListsAreLoaded,
         userFiltersPath: µb.userFiltersPath
@@ -1294,7 +1293,7 @@ async function getSupportData() {
         [`${vAPI.app.name}`]: `${vAPI.app.version}`,
         [`${browserFamily}`]: `${vAPI.webextFlavor.major}`,
         'filterset (summary)': {
-            network: staticNetFilteringEngine.getFilterCount(),
+            network: µb.staticNetFilteringEngine.getFilterCount(),
             cosmetic: cosmeticFilteringEngine.getFilterCount(),
             scriptlet: scriptletFilteringEngine.getFilterCount(),
             html: htmlFilteringEngine.getFilterCount(),
@@ -1694,6 +1693,11 @@ async function onMessage(request) {
         return module.benchmarkStaticNetFiltering({ redirectEngine });
     }
 
+    case 'snfeOutcome': {
+        const module = await import('/js/benchmarks.js');
+        return module.benchmarkStaticNetFilteringOutcome();
+    }
+
     case 'cfeBenchmark': {
         const module = await import('/js/benchmarks.js');
         return module.benchmarkCosmeticFiltering();
@@ -1738,10 +1742,10 @@ async function onMessage(request) {
     }
 
     case 'snfeDump':
-        return staticNetFilteringEngine.dump();
+        return µb.staticNetFilteringEngine.dump();
 
     case 'snfeQuery':
-        return staticNetFilteringEngine.test(
+        return µb.staticNetFilteringEngine.test(
             Object.assign({ redirectEngine }, request.query)
         );
 
@@ -1789,12 +1793,8 @@ function logCosmeticFilters(tabId, details) {
 }
 
 function logCSPViolations(pageStore, request) {
-    if ( logger.enabled === false || pageStore === null ) {
-        return false;
-    }
-    if ( request.violations.length === 0 ) {
-        return true;
-    }
+    if ( pageStore === null ) { return false; }
+    if ( request.violations.length === 0 ) { return false; }
 
     const fctxt = µb.filteringContext.duplicate();
     fctxt.fromTabId(pageStore.tabId)
@@ -1807,7 +1807,7 @@ function logCSPViolations(pageStore, request) {
         cspData = new Map();
 
         const staticDirectives =
-            staticNetFilteringEngine.matchAndFetchModifiers(fctxt, 'csp');
+            µb.staticNetFilteringEngine.matchAndFetchModifiers(fctxt, 'csp');
         if ( staticDirectives !== undefined ) {
             for ( const directive of staticDirectives ) {
                 if ( directive.result !== 1 ) { continue; }
@@ -1825,6 +1825,7 @@ function logCSPViolations(pageStore, request) {
         fctxt.filter = undefined;
         if ( pageStore.filterScripting(fctxt, false) === 1 ) {
             cspData.set(µb.hiddenSettings.noScriptingCSP, fctxt.filter);
+            pageStore.journalAddRequest(fctxt, 1);
         }
     
         fctxt.type = 'inline-font';

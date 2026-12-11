@@ -218,6 +218,9 @@ phase('network', async ( ) => {
     check('@@ exception filter overrides block', r.ok && r.text === 'probe:/probe/allowed', JSON.stringify(r));
     r = await pageFetch(page, 'http://cdn.test/probe/plain');
     check('unrelated 3rd-party request passes', r.ok && r.text === 'probe:/probe/plain', JSON.stringify(r));
+    r = await pageFetch(page, 'http://cdn.test/probe/request-header');
+    check('$requestheader matches a request to its target host',
+        r.ok === false && await hitCount('cdn.test', '/probe/request-header') === 1, JSON.stringify(r));
     check('$domain=site-b.test: request from site-b frame blocked, control passes',
         await hitCount('cdn.test', '/probe/frame-only') === 0 && await hitCount('cdn.test', '/probe/frame-control') === 1,
         `frame-only=${await hitCount('cdn.test', '/probe/frame-only')} frame-control=${await hitCount('cdn.test', '/probe/frame-control')}`);
